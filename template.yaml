@@ -1,0 +1,67 @@
+AWSTemplateFormatVersion: '2010-09-09'
+Transform: AWS::Serverless-2016-10-31
+Description: Blanket Run backend - agent turns messy messages into shelter requests, matches stock, handles claims
+
+Parameters:
+  ModelId:
+    Type: String
+    Default: us.anthropic.claude-haiku-4-5-20251001-v1:0
+    Description: A Bedrock model ID/inference profile that is ENABLED in your account and region
+
+Globals:
+  Function:
+    Runtime: python3.12
+    Timeout: 30
+    MemorySize: 256
+
+Resources:
+  RequestsTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: id, AttributeType: S}]
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+
+  StockTable:
+    Type: AWS::DynamoDB::Table
+    Properties:
+      BillingMode: PAY_PER_REQUEST
+      AttributeDefinitions: [{AttributeName: id, AttributeType: S}]
+      KeySchema: [{AttributeName: id, KeyType: HASH}]
+
+  Api:
+    Type: AWS::Serverless::HttpApi
+    Properties:
+      CorsConfiguration:
+        AllowOrigins: ['*']
+        AllowHeaders: ['*']
+        AllowMethods: [GET, POST, OPTIONS]
+
+  AppFunction:
+    Type: AWS::Serverless::Function
+    Properties:
+      CodeUri: .
+      Handler: app.handler
+      Environment:
+        Variables:
+          REQUESTS_TABLE: !Ref RequestsTable
+          STOCK_TABLE: !Ref StockTable
+          MODEL_ID: !Ref ModelId
+      Policies:
+        - DynamoDBCrudPolicy: {TableName: !Ref RequestsTable}
+        - DynamoDBCrudPolicy: {TableName: !Ref StockTable}
+        - Statement:
+            - Effect: Allow
+              Action: [bedrock:InvokeModel, bedrock:InvokeModelWithResponseStream]
+              Resource: '*'
+      Events:
+        Intake: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /intake, Method: POST}}
+        Requests: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /requests, Method: GET}}
+        Stock: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /stock, Method: GET}}
+        Claim: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /claim, Method: POST}}
+        Cancel: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /cancel, Method: POST}}
+        Seed: {Type: HttpApi, Properties: {ApiId: !Ref Api, Path: /seed, Method: POST}}
+
+Outputs:
+  ApiUrl:
+    Value: !Sub https://${Api}.execute-api.${AWS::Region}.amazonaws.com
